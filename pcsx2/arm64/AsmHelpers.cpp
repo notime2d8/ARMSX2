@@ -239,12 +239,13 @@ void armPatchCodeWord(void* site, u32 instr)
 // false-sharing padding; using that here would skip lines.
 //
 // Darwin: XNU does not expose CTR_EL0 to EL0, so the read is an illegal
-// instruction. The Darwin flusher only builds ranges for sys_icache_invalidate,
-// so any granule covering the patched word works; 64 is the smallest line an
-// Apple core has shipped with.
+// instruction. Windows on ARM traps it the same way (EXCEPTION_ILLEGAL_INSTRUCTION,
+// 0xc000001d). Both flushers only build ranges for the OS call, so any granule
+// covering the patched word works; 64 is the smallest line an Apple core has
+// shipped with.
 static size_t armCodePatchGranule()
 {
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
 	return 64;
 #else
 	static const size_t granule = []() -> size_t {
@@ -275,11 +276,14 @@ void ArmCodePatchFlusher::Finish()
 	if (m_lines.empty())
 		return;
 
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
 	// sys_icache_invalidate (via HostSys::FlushInstructionCache) is the only
 	// interface that stays correct under iOS dual-map and Legacy W^X, so touched
 	// lines are coalesced into runs, one call per run. A run also invalidates
 	// the gaps inside it, hence the page-sized gap cap.
+	// Windows on ARM traps user-mode `dc cvau` / `ic ivau` (0xc000001d), so it
+	// takes the same path; HostSys::FlushInstructionCache calls the Win32
+	// FlushInstructionCache there.
 	std::sort(m_lines.begin(), m_lines.end());
 	const size_t granule = armCodePatchGranule();
 	constexpr uintptr_t kMaxGap = 4096;
