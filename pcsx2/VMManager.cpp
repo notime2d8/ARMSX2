@@ -4826,6 +4826,57 @@ static std::vector<u32> GetProcessorWeights()
 	}
 	return weights;
 }
+#elif defined(_WIN32)
+// Windows has no capacity table; each processor's efficiency class is the scheduler's own ranking (on ARM64 it comes
+// from the ACPI MADT). IopThread::CapacitiesFromEfficiencyClasses turns the classes into capacities, all zero when they
+// are all the same. cpuinfo's frequency is no help here: on the RK3576 it reports one value for all eight cores.
+static std::vector<u32> GetProcessorWeights()
+{
+	const u32 count = cpuinfo_get_processors_count();
+	std::vector<u8> classes(count, 0);
+	std::vector<bool> found(count, false);
+
+	ULONG length = 0;
+	GetSystemCpuSetInformation(nullptr, 0, &length, GetCurrentProcess(), 0);
+	if (length == 0)
+		return std::vector<u32>(count, 0);
+
+	std::vector<u8> buffer(length);
+	if (!GetSystemCpuSetInformation(reinterpret_cast<SYSTEM_CPU_SET_INFORMATION*>(buffer.data()), length, &length,
+			GetCurrentProcess(), 0))
+	{
+		return std::vector<u32>(count, 0);
+	}
+
+	for (ULONG offset = 0; offset < length;)
+	{
+		const auto* info = reinterpret_cast<const SYSTEM_CPU_SET_INFORMATION*>(buffer.data() + offset);
+		if (info->Size == 0)
+			break;
+		if (info->Type == CpuSetInformation)
+		{
+			for (u32 i = 0; i < count; i++)
+			{
+				const cpuinfo_processor* proc = cpuinfo_get_processor(i);
+				if (proc && proc->windows_group_id == info->CpuSet.Group &&
+					proc->windows_processor_id == info->CpuSet.LogicalProcessorIndex)
+				{
+					classes[i] = info->CpuSet.EfficiencyClass;
+					found[i] = true;
+				}
+			}
+		}
+		offset += info->Size;
+	}
+
+	for (u32 i = 0; i < count; i++)
+	{
+		if (!found[i])
+			return std::vector<u32>(count, 0); // a processor without a reading: do not guess
+	}
+	return IopThread::CapacitiesFromEfficiencyClasses(classes);
+}
+#endif
 
 // Reads each processor's capacity and hands the table to IopThread::PerformanceMask, which decides the tier
 // (and says why it is not simply the fastest cluster).
@@ -4849,6 +4900,7 @@ static u64 GetPerformanceCoresMask()
 	return IopThread::PerformanceMask(ReadCpuCapacities());
 }
 
+#if defined(__linux__)
 // The prime core and the rest of the performance tier, empty when the host has no single core that clearly outruns
 // the others (IopThread::PrimeCoreSplit says what clearly means).
 static IopThread::PrimeSplit GetPrimeCoreSplit()
@@ -4901,11 +4953,7 @@ static u64 ChooseGSBackThreadAffinity(u64 gs_mask, u64 occupied, bool* shares_bu
 	if (gs_mask == 0)
 		return 0;
 
-#if defined(__linux__)
-	const u64 tier = GetPerformanceCoresMask();
-#else
-	const u64 tier = 0; // No capacity source on Windows; the cluster alone decides.
-#endif
+	const u64 tier = GetPerformanceCoresMask(); // 0 when the cores cannot be told apart: the cluster alone decides
 	const u64 cluster = ClusterMaskForProcessorMask(gs_mask) & ~gs_mask;
 	const u64 fast_cluster = tier ? (cluster & tier) : cluster;
 	const u64 fast_rest = tier & ~gs_mask;
@@ -4923,8 +4971,8 @@ static u64 ChooseGSBackThreadAffinity(u64 gs_mask, u64 occupied, bool* shares_bu
 	return placement.mask;
 }
 
-#if defined(__linux__) && !defined(__ANDROID__)
-// Desktop Linux with thread pinning off: the performance tier, or 0 when the machine has no
+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(_WIN32)
+// Desktop Linux and Windows with thread pinning off: the performance tier, or 0 when the machine has no
 // slower tier to keep away from (every processor qualifies) or it cannot be read.
 static u64 GetUnpinnedGSTierMask()
 {
@@ -4956,7 +5004,7 @@ static void InitializeProcessorList()
 	// The order comes from the kernel's capacity table where there is one (IopThread::OrderProcessors says why the
 	// frequency cpuinfo reports is not enough).
 	const u32 processor_count = cpuinfo_get_processors_count();
-#if defined(__linux__)
+#if defined(__linux__) || defined(_WIN32)
 	const std::vector<u32> capacities = GetProcessorWeights();
 #endif
 	std::vector<IopThread::CpuCapacity> cpus;
@@ -4968,7 +5016,7 @@ static void InitializeProcessorList()
 			continue;
 
 		u32 capacity = 0;
-#if defined(__linux__)
+#if defined(__linux__) || defined(_WIN32)
 		capacity = (i < capacities.size()) ? capacities[i] : 0;
 #endif
 		cpus.push_back({GetProcessorIdForProcessor(proc), capacity, proc->smt_id == 0,
@@ -5100,7 +5148,7 @@ void VMManager::SetHardwareDependentDefaultSettings(SettingsInterface& si)
 
 u64 VMManager::Internal::GetPerformanceCoreMask()
 {
-#if defined(__linux__)
+#if defined(__linux__) || defined(_WIN32)
 	EnsureCPUInfoInitialized(); // callable before the VM exists: the settings defaults and migration ask it
 	return GetPerformanceCoresMask();
 #else
@@ -5590,7 +5638,7 @@ void VMManager::SetEmuThreadAffinities()
 		// big.LITTLE part, where the back thread runs far slower and an unpinned scheduler tends
 		// to put it. Both get the same mask so the pair stays consistent. EE and VU are left to
 		// the scheduler.
-#if defined(__linux__)
+#if defined(__linux__) || defined(_WIN32)
 		const u64 gs_tier = vm_running ? GetUnpinnedGSTierMask() : 0;
 #else
 		const u64 gs_tier = 0;

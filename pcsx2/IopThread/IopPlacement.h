@@ -57,6 +57,14 @@ namespace IopThread
 	/// EE thread is pinned to cpu 0, a little core, with the GS and the VU1 thread on the other little ones.
 	std::vector<u32> OrderProcessors(const std::vector<CpuCapacity>& cpus);
 
+	/// Windows has no capacity table, but every processor carries an efficiency class (higher is faster;
+	/// on ARM64 it comes from the ACPI MADT). The classes become capacities on the same scale as the rest
+	/// of this file: (class + 1) * 1024, so a big class of 1 over a little class of 0 is 2048 to 1024.
+	/// All zero when every class is the same, because then the cores cannot be told apart. Without this,
+	/// cpuinfo on a Windows RK3576 reports eight clusters at one frequency, and the ordered pin puts the EE,
+	/// VU1 and GS threads on cpus 0-2, the Cortex-A53s.
+	std::vector<u32> CapacitiesFromEfficiencyClasses(const std::vector<u8>& classes);
+
 	/// Android's Performance Cores mode: the EE, GS and, with MTVU, VU1 threads are confined to the performance
 	/// tier and the scheduler places them within it. The IOP thread is not counted: it runs outside the tier
 	/// (SlowCoresMask). A host with no slower core has every processor in the tier, and ResolveMode only gives it

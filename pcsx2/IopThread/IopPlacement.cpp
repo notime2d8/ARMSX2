@@ -49,6 +49,23 @@ std::vector<u32> IopThread::OrderProcessors(const std::vector<CpuCapacity>& cpus
 	return order;
 }
 
+std::vector<u32> IopThread::CapacitiesFromEfficiencyClasses(const std::vector<u8>& classes)
+{
+	std::vector<u32> capacities(classes.size(), 0);
+	if (classes.empty())
+		return capacities;
+
+	bool differ = false;
+	for (const u8 cls : classes)
+		differ |= (cls != classes.front());
+	if (!differ)
+		return capacities;
+
+	for (size_t i = 0; i < classes.size(); i++)
+		capacities[i] = (static_cast<u32>(classes[i]) + 1) * 1024;
+	return capacities;
+}
+
 IopThread::HostCpuInfo IopThread::MakeHostInfo(bool is_arm64, u32 total_cores, u64 performance_mask)
 {
 	HostCpuInfo host;

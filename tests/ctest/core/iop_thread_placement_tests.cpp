@@ -318,6 +318,38 @@ TEST(IopThreadProcessorOrder, TheM2MaxPutsThePerformanceCoresFirst)
 	EXPECT_EQ(OrderProcessors(M2Max()), (ProcessorList{4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3}));
 }
 
+namespace
+{
+	// A Windows RK3576 (Anbernic RG Vita Pro): cpus 0-3 are Cortex-A53 with efficiency class 0, cpus 4-7 Cortex-A72 with
+	// class 1. cpuinfo reports eight clusters at one frequency, so the frequency cannot order them.
+	std::vector<CpuCapacity> WindowsRk3576()
+	{
+		const std::vector<u32> caps = IopThread::CapacitiesFromEfficiencyClasses({0, 0, 0, 0, 1, 1, 1, 1});
+		std::vector<CpuCapacity> cpus;
+		for (u32 i = 0; i < caps.size(); i++)
+			cpus.push_back({i, caps[i], true, 1800000000ull});
+		return cpus;
+	}
+} // namespace
+
+TEST(IopThreadEfficiencyClass, DifferentClassesBecomeCapacitiesOnTheClassOrder)
+{
+	EXPECT_EQ(IopThread::CapacitiesFromEfficiencyClasses({0, 0, 1, 1, 2}), (ProcessorList{1024, 1024, 2048, 2048, 3072}));
+}
+
+TEST(IopThreadEfficiencyClass, EqualClassesCannotTellTheCoresApart)
+{
+	EXPECT_EQ(IopThread::CapacitiesFromEfficiencyClasses({1, 1, 1, 1}), (ProcessorList{0, 0, 0, 0}));
+	EXPECT_EQ(IopThread::CapacitiesFromEfficiencyClasses({}), ProcessorList{});
+}
+
+TEST(IopThreadEfficiencyClass, TheWindowsRk3576PutsTheA72sFirst)
+{
+	// Before the classes were read the list came out 0, 1, 2 ... and the EE, VU1 and GS threads were pinned to three A53s.
+	EXPECT_EQ(OrderProcessors(WindowsRk3576()), (ProcessorList{4, 5, 6, 7, 0, 1, 2, 3}));
+	EXPECT_EQ(IopThread::PerformanceMask(WindowsRk3576()), 0xF0u);
+}
+
 TEST(IopThreadProcessorOrder, WithNoCapacityTheFrequencyOrdersThemAsItAlwaysDid)
 {
 	// A desktop where cpuinfo knows the frequency and the kernel has no capacity table.
