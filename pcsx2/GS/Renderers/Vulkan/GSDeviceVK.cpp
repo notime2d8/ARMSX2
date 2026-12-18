@@ -8853,6 +8853,13 @@ bool GSDeviceVK::RunGroupFits(const PipelineSelector& p, u32& mask) const
 	if (!m_cmd_draw_run || !m_use_push_descriptors ||
 		p.vs.expand != GSHWDrawConfig::VSExpand::None || p.ps.HasColorROV() || p.ps.HasDepthROV())
 		return false;
+#ifdef _WIN32
+	// The Windows PanVK run entry (Mesa for the RG Vita Pro) takes only sampled-image texture slots: a group with an
+	// input-attachment slot fails the whole command buffer with VK_ERROR_FEATURE_NOT_PRESENT. Those draws keep the
+	// ordinary calls there, as before 05b6021749.
+	if (UseInputAttachmentDescriptors())
+		return false;
+#endif
 	// A draw that declares its feedback loop after its pipeline bind (DeclareDrawFeedbackLoop) records that call
 	// between its state and its draw, which would give the group back to the ordinary calls after it was built.
 	if (m_declare_loop_per_draw && (p.IsRTFeedbackLoop() || p.IsTestingAndSamplingDepth()))
