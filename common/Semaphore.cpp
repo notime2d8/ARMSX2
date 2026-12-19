@@ -272,9 +272,45 @@ void Threading::KernelSemaphore::Wait()
 #endif
 }
 
+#ifdef _WIN32
+namespace
+{
+	/// The calling thread's high-resolution waitable timer for KernelSemaphore::TimedWait, created on first use and
+	/// closed when the thread exits. Null where the system has none (before Windows 10 1803).
+	struct TimedWaitTimer
+	{
+		HANDLE handle = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+		~TimedWaitTimer()
+		{
+			if (handle)
+				CloseHandle(handle);
+		}
+	};
+	thread_local TimedWaitTimer t_timed_wait_timer;
+} // namespace
+#endif
+
 bool Threading::KernelSemaphore::TimedWait(u32 microseconds)
 {
 #ifdef _WIN32
+	// A Win32 wait counts whole milliseconds and ends on a scheduler tick, so the 20-50 us timeouts the GS back
+	// queue's producer (GSBackQueue::SpaceWait) and the pacer (GSPace) ask for became 1-2 ms with the 1 ms timer
+	// period, and the producer always slept until the consumer's starvation post. A high-resolution timer ends the
+	// wait at the asked time instead. Setting the timer again clears a signal left by a wait the semaphore won.
+	if (microseconds != 0 && microseconds < 1000000)
+	{
+		if (const HANDLE timer = t_timed_wait_timer.handle)
+		{
+			LARGE_INTEGER due;
+			due.QuadPart = -static_cast<LONGLONG>(microseconds) * 10; // relative, in 100 ns units
+			if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE))
+			{
+				// The semaphore comes first: when both are signalled the wait takes it.
+				const HANDLE handles[2] = {m_sema, timer};
+				return WaitForMultipleObjects(2, handles, FALSE, INFINITE) == WAIT_OBJECT_0;
+			}
+		}
+	}
 	return WaitForSingleObject(m_sema, (microseconds + 999) / 1000) == WAIT_OBJECT_0;
 #else
 	// sem_timedwait takes an absolute CLOCK_REALTIME deadline. A clock step
