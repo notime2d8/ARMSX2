@@ -5251,6 +5251,40 @@ static u64 GetPerformanceCoresMask()
 	return IopThread::PerformanceMask(cpus);
 }
 
+#elif defined(_WIN32)
+
+// The performance tier from the processors' efficiency classes, which Windows takes from the firmware (the MADT GICC
+// entries on ARM64): a higher class is a faster core, the same class everywhere a part whose cores are alike. On the
+// RK3576 the Cortex-A72s (processors 4 to 7) are class 1 and the A53s class 0. Only the first processor group (the mask
+// is 64 bits; ResolveMode needs a count), and a core's second hardware thread is not counted.
+static u64 GetPerformanceCoresMask()
+{
+	ULONG size = 0;
+	GetSystemCpuSetInformation(nullptr, 0, &size, GetCurrentProcess(), 0);
+	if (size == 0)
+		return 0;
+	std::vector<u8> buffer(size);
+	if (!GetSystemCpuSetInformation(reinterpret_cast<PSYSTEM_CPU_SET_INFORMATION>(buffer.data()), size, &size,
+			GetCurrentProcess(), 0))
+		return 0;
+
+	std::vector<IopThread::CpuCapacity> cpus;
+	for (ULONG offset = 0; offset + sizeof(SYSTEM_CPU_SET_INFORMATION::Size) <= size;)
+	{
+		const auto* info = reinterpret_cast<const SYSTEM_CPU_SET_INFORMATION*>(buffer.data() + offset);
+		if (info->Size == 0)
+			break;
+		if (info->Type == CpuSetInformation && info->CpuSet.Group == 0)
+		{
+			// Class 0 is a real reading, so the capacity is the class plus one: PerformanceMask takes 0 as none.
+			cpus.push_back({info->CpuSet.LogicalProcessorIndex, static_cast<u32>(info->CpuSet.EfficiencyClass) + 1,
+				info->CpuSet.LogicalProcessorIndex == info->CpuSet.CoreIndex});
+		}
+		offset += info->Size;
+	}
+	return IopThread::PerformanceMask(cpus);
+}
+
 #endif
 
 #if defined(__linux__) || defined(_WIN32)
@@ -5342,7 +5376,7 @@ bool VMManager::Internal::VU1ThreadDefaultForHost()
 
 u64 VMManager::Internal::GetPerformanceCoreMask()
 {
-#if defined(__linux__)
+#if defined(__linux__) || defined(_WIN32)
 	return GetPerformanceCoresMask(); // callable before the VM exists: the settings defaults and migration ask it
 #else
 	return 0; // no capacity source: the cores cannot be told apart, so Threaded is not offered
