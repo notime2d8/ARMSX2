@@ -18,7 +18,9 @@
 #if defined(__clang__) || defined(__GNUC__)
 #include <arm_acle.h>
 #endif
-#if defined(__linux__) || defined(__ANDROID__)
+#if defined(_WIN32)
+#include "common/RedtapeWindows.h"
+#elif defined(__linux__) || defined(__ANDROID__)
 #include <sys/auxv.h>
 #ifndef HWCAP_AES
 #define HWCAP_AES (1 << 3)
@@ -203,6 +205,10 @@ namespace
 	{
 #if defined(__ARM_FEATURE_AES) || defined(__ARM_FEATURE_CRYPTO)
 		return true;
+#elif defined(_WIN32)
+		// clang-cl and MSVC target plain ARMv8.0 and define neither feature macro, so a Windows build asks the OS,
+		// as Linux asks the HWCAPs. Without this every Windows ARM64 build hashed with XXH3.
+		return IsProcessorFeaturePresent(PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE) != 0;
 #elif defined(__linux__) || defined(__ANDROID__)
 		return (getauxval(AT_HWCAP) & HWCAP_AES) != 0;
 #else
@@ -214,6 +220,8 @@ namespace
 	{
 #if defined(__ARM_FEATURE_CRC32)
 		return true;
+#elif defined(_WIN32)
+		return IsProcessorFeaturePresent(PF_ARM_V8_CRC32_INSTRUCTIONS_AVAILABLE) != 0;
 #elif defined(__linux__) || defined(__ANDROID__)
 		return (getauxval(AT_HWCAP) & HWCAP_CRC32) != 0;
 #else
