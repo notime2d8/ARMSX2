@@ -84,6 +84,8 @@
 //     visible before membarrier returns, and the IOP's re-check sees it. The EE needs only a compiler
 //     barrier between its store and its load. (A descheduled EE thread passed a full barrier when it
 //     was switched out.) This is the pattern of the membarrier(2) manual.
+//   - Windows: the same with FlushProcessWriteBuffers, which interrupts every processor running a thread of the
+//     process and makes each pass a full barrier before it returns.
 //   - Elsewhere, or when the kernel refuses MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED, or when
 //     Params::sleep_barrier says Fence: a seq_cst fence on both sides, the EE's after every store it
 //     wakes for. Correct, and as slow as the line transfer.
@@ -208,7 +210,7 @@ namespace IopThread
 	/// The barrier of the sleep handshake (see "Going to sleep" at the top of this file).
 	enum class SleepBarrier : u8
 	{
-		Auto, // membarrier(PRIVATE_EXPEDITED) on the IOP and a compiler barrier on the EE where the kernel has it; else Fence
+		Auto, // membarrier(PRIVATE_EXPEDITED) (Windows: FlushProcessWriteBuffers) on the IOP and a compiler barrier on the EE where the kernel has it; else Fence
 		Fence, // a seq_cst fence on both sides
 	};
 

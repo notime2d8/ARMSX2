@@ -19,6 +19,8 @@
 #include <linux/membarrier.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#elif defined(_WIN32)
+#include "common/RedtapeWindows.h"
 #endif
 
 namespace IopThread
@@ -113,6 +115,9 @@ namespace IopThread
 		m_idle_spin_ns = m_params.idle_spin_ns;
 #if defined(__linux__)
 		m_use_membarrier = (m_params.sleep_barrier == SleepBarrier::Auto) && RegisterMembarrier();
+#elif defined(_WIN32)
+		// FlushProcessWriteBuffers is Windows' MEMBARRIER_CMD_PRIVATE_EXPEDITED: it needs no registration and cannot fail.
+		m_use_membarrier = (m_params.sleep_barrier == SleepBarrier::Auto);
 #else
 		m_use_membarrier = false;
 #endif
@@ -272,6 +277,14 @@ namespace IopThread
 #if defined(__linux__)
 		if (m_use_membarrier)
 			return Membarrier(MEMBARRIER_CMD_PRIVATE_EXPEDITED) == 0;
+#elif defined(_WIN32)
+		// An interprocessor interrupt to every processor running a thread of this process, each of which passes a full
+		// barrier before the call returns: the same guarantee as membarrier's (IopThread.h, "Going to sleep").
+		if (m_use_membarrier)
+		{
+			FlushProcessWriteBuffers();
+			return true;
+		}
 #endif
 		std::atomic_thread_fence(std::memory_order_seq_cst);
 		return true;
