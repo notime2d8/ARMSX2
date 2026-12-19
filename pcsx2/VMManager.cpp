@@ -3641,6 +3641,15 @@ void VMManager::Internal::Throttle(bool vsync_start)
 #if defined(__linux__)
 		RestoreLimiterTimerSlack();
 #endif
+#ifdef _WIN32
+		// ::Sleep counts whole milliseconds and ends on a scheduler tick, so at the 1 ms timer period Sleep(msec - 1)
+		// left 1 to 2 ms of each wait, and all of a wait under 2 ms, to the spin below, which runs on the EE's core
+		// (a big core of four on a Cortex-A72 handheld). Windows always takes this branch (there is no thread placement
+		// to choose the sleep), so wait on SleepUntil's high-resolution timer and stop a quarter of a millisecond short;
+		// the spin takes up the rest.
+		if (const u64 margin = GetTickFrequency() / 4000; uExpectedEnd > iEnd + margin)
+			Threading::SleepUntil(uExpectedEnd - margin);
+#else
 		// If any integer value of milliseconds exists, sleep it off.
 		// Prior comments suggested that 1-2 ms sleeps were inaccurate on some OSes;
 		// further testing suggests instead that this was utter bullshit.
@@ -3648,6 +3657,7 @@ void VMManager::Internal::Throttle(bool vsync_start)
 		{
 			Threading::Sleep(msec - 1);
 		}
+#endif
 		if (Placement::LimiterSpinsAlone(iEnd, uExpectedEnd, msec))
 			Placement::NoteCaught(Placement::WaitGroup::FrameLimiter);
 	}
