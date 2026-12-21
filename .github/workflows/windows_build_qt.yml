@@ -162,3 +162,11 @@ jobs:
             !./bin/**/*.ipdb
             !./bin/**/*.pdb
             !./bin/**/*.lib
+
+      # The exe's PDB, kept apart from the package: profiles taken on the
+      # handheld (WPR) are named with it on the PC.
+      - name: Upload symbols
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.artifact-metadata.outputs.artifact-name }}-symbols
+          path: ./bin/**/*.pdb
